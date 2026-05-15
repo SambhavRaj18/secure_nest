@@ -20,6 +20,8 @@ String lastStatus = "";
 unsigned long unlockTime = 0;
 bool doorWasOpened = false;
 bool prevDoorState = false;
+unsigned long lastLockTime = 0;
+
 
 // --- CORE FUNCTIONS ---
 
@@ -57,6 +59,7 @@ void setup() {
   
   // Initial state: SECURED
   setLockState(false);
+  lastLockTime = millis();
 
   Serial.print("📡 Connecting to WiFi...");
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
@@ -130,6 +133,7 @@ void loop() {
         } else if (status == "locked") {
           setLockState(false);
           pendingAutoLock = false;
+          lastLockTime = millis();
           triggerBuzzer(200, 1);
         } else if (status == "clear_alert") {
           isTampering = false;
@@ -145,19 +149,26 @@ void loop() {
     }
   }
 
-  // 3. SMART GATE LOGIC (5-Second Auto-Lock)
+  // 3. SMART GATE LOGIC (Auto-Lock & Shut-Lock)
   if (isSystemUnlocked && pendingAutoLock) {
     if (isDoorOpen) {
+      // If the magnetic sensor is NOT with the magnet (door open)
+      // Stay open indefinitely by constantly resetting the timer
       doorWasOpened = true;
       unlockTime = millis(); 
     } else {
+      // The magnetic sensor IS with the magnet (door closed)
       unsigned long elapsed = millis() - unlockTime;
-      if (elapsed >= 5000) {
-        Serial.println(">>> [LOGIC] Timeout reached. SECURING GATE.");
+      
+      // If the door was just shut, lock immediately!
+      // Or if it was never opened and 5 seconds passed, auto-lock!
+      if (doorWasOpened || elapsed >= 5000) {
+        Serial.println(doorWasOpened ? ">>> [LOGIC] Door shut detected. SECURING GATE." : ">>> [LOGIC] 5s Timeout reached. SECURING GATE.");
         setLockState(false);
         pendingAutoLock = false;
         doorWasOpened = false; 
         lastStatus = "locked"; 
+        lastLockTime = millis();
         Firebase.setString(firebaseData, "/locks/front_door/status", "locked");
         triggerBuzzer(100, 1);
       }
@@ -180,11 +191,19 @@ void loop() {
   static bool lastVibrationState = LOW;
   bool currentVibrationState = digitalRead(VIBRATION_PIN);
   
-  if (currentVibrationState == HIGH && lastVibrationState == LOW) {
-    tamperPulseCount++;
-    Serial.print(">>> [SECURITY] Minor vibration detected. Pulse intensity: ");
-    Serial.println(tamperPulseCount);
+  // Only detect tamper if the system is locked, AND at least 3 seconds have passed since locking
+  // This prevents false alarms from the physical vibration of the gate opening or closing
+  if (!isSystemUnlocked && (millis() - lastLockTime > 3000)) {
+    if (currentVibrationState == HIGH && lastVibrationState == LOW) {
+      tamperPulseCount++;
+      Serial.print(">>> [SECURITY] Minor vibration detected. Pulse intensity: ");
+      Serial.println(tamperPulseCount);
+    }
+  } else {
+    // Keep resetting the counter so vibrations during unlocked state or closing don't accumulate
+    tamperPulseCount = 0;
   }
+  
   lastVibrationState = currentVibrationState;
 
   static unsigned long tamperStartTime = 0;

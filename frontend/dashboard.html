@@ -396,13 +396,23 @@
 
         // 7. STREAM CONTROL
         const startStreamBtn = document.getElementById('startStreamBtn');
+        const closeStreamBtn = document.getElementById('closeStreamBtn');
         const liveFeed = document.getElementById('liveFeed');
+        
         startStreamBtn.addEventListener('click', () => {
             liveFeed.src = '/video_feed';
             liveFeed.style.display = 'block';
             document.getElementById('camContainer').style.display = 'none';
             document.getElementById('camStatusBadge').style.display = 'block';
-            document.getElementById('closeStreamBtn').style.display = 'block';
+            closeStreamBtn.style.display = 'block';
+        });
+
+        closeStreamBtn.addEventListener('click', () => {
+            liveFeed.src = '';
+            liveFeed.style.display = 'none';
+            document.getElementById('camContainer').style.display = 'block';
+            document.getElementById('camStatusBadge').style.display = 'none';
+            closeStreamBtn.style.display = 'none';
         });
 
         // 8. BACKEND CHECK
