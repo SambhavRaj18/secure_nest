@@ -140,6 +140,10 @@ void loop() {
           digitalWrite(BUZZER_PIN, LOW);
           Serial.println(">>> [SECURITY] Tamper Alert Cleared.");
           Firebase.setString(firebaseData, "/locks/front_door/status", "locked"); 
+        } else if (status == "notify_known") {
+          Serial.println(">>> [SECURITY] Known person detected! Sounding notification beep.");
+          triggerBuzzer(150, 3); // 3 longer distinct beeps
+          Firebase.setString(firebaseData, "/locks/front_door/status", "locked"); // Revert status
         }
       }
     } else if (firebaseData.errorReason() != "") {
@@ -161,9 +165,9 @@ void loop() {
       unsigned long elapsed = millis() - unlockTime;
       
       // If the door was just shut, lock immediately!
-      // Or if it was never opened and 5 seconds passed, auto-lock!
-      if (doorWasOpened || elapsed >= 5000) {
-        Serial.println(doorWasOpened ? ">>> [LOGIC] Door shut detected. SECURING GATE." : ">>> [LOGIC] 5s Timeout reached. SECURING GATE.");
+      // Or if it was never opened and 10 seconds passed, auto-lock!
+      if (doorWasOpened || elapsed >= 10000) {
+        Serial.println(doorWasOpened ? ">>> [LOGIC] Door shut detected. SECURING GATE." : ">>> [LOGIC] 10s Timeout reached. SECURING GATE.");
         setLockState(false);
         pendingAutoLock = false;
         doorWasOpened = false; 

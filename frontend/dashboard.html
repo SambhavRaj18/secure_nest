@@ -243,28 +243,20 @@
             const btn = status === 'master_key' ? document.getElementById('masterKeyBtn') : lockBtn;
             btn.style.opacity = "0.5";
             
-            fetch('https://nest-61a74-default-rtdb.asia-southeast1.firebasedatabase.app/locks/front_door/status.json', {
-                method: 'PUT',
-                body: JSON.stringify(status)
+            fetch('/api/lock/toggle', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ lock_id: "front_door", command: status })
             }).then(() => {
                 setTimeout(() => btn.style.opacity = "1", 500);
-            });
-
-            // Log Action
-            fetch('https://nest-61a74-default-rtdb.asia-southeast1.firebasedatabase.app/access_logs.json', {
-                method: 'POST',
-                body: JSON.stringify({
-                    user: document.getElementById('userName').innerText,
-                    method: method,
-                    status: status,
-                    timestamp: new Date().toISOString()
-                })
             });
         }
 
         document.getElementById('clearAlertBtn').addEventListener('click', () => {
-            fetch('https://nest-61a74-default-rtdb.asia-southeast1.firebasedatabase.app/locks/front_door/status.json', {
-                method: 'PUT', body: JSON.stringify('clear_alert')
+            fetch('/api/lock/toggle', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ lock_id: "front_door", command: "clear_alert" })
             });
             document.getElementById('clearAlertBtn').style.display = 'none';
         });
@@ -275,11 +267,10 @@
         setInterval(async () => {
             try {
                 // Fetch all critical data in parallel
-                const [statusRes, alertsRes, locksRes] = await Promise.all([
-                    fetch(dbUrl + '/status.json').then(r => r.json()),
-                    fetch(dbUrl + '/alerts.json?orderBy="$key"&limitToLast=1').then(r => r.json()),
-                    fetch(dbUrl + '/locks/front_door/status.json').then(r => r.json())
-                ]);
+                const stateRes = await fetch('/api/state').then(r => r.json());
+                const statusRes = stateRes.status;
+                const alertsRes = stateRes.alerts;
+                const locksRes = stateRes.locks;
 
                 // Connected State
                 document.getElementById('backendDot').className = 'status-dot online';
@@ -376,10 +367,11 @@
         // Logs Polling (Slower)
         setInterval(async () => {
             try {
-                const logsRes = await fetch(dbUrl + '/access_logs.json?orderBy="$key"&limitToLast=6').then(r => r.json());
-                if (logsRes) {
+                const logsResData = await fetch('/api/logs').then(r => r.json());
+                const logsRes = logsResData.logs ? logsResData.logs.slice(0, 6).reverse() : [];
+                if (logsRes && logsRes.length > 0) {
                     logContainer.innerHTML = '';
-                    Object.values(logsRes).forEach(log => {
+                    logsRes.forEach(log => {
                         const item = document.createElement('div');
                         item.className = 'log-item';
                         item.innerHTML = `

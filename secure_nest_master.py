@@ -58,19 +58,43 @@ class SecureNestAI:
                 if file.lower().endswith(('.jpg', '.jpeg', '.png')):
                     img_path = os.path.join(root, file)
                     try:
-                        image = face_recognition.load_image_file(img_path)
-                        encodings = face_recognition.face_encodings(image)
-                        if encodings:
-                            # Use folder name as identity if filename is generic
-                            parent_dir = os.path.basename(root)
-                            if parent_dir != SecureNestConfig.FACES_DB and parent_dir != "known_faces":
-                                name = parent_dir
-                            else:
-                                name = file.split('_')[1].split('.')[0] if '_' in file else "User"
-                            
-                            self.known_face_encodings.append(encodings[0])
-                            self.known_face_names.append(name)
-                            logging.info(f"   [MEMORY] Learned Identity: {name}")
+                        frame = cv2.imread(img_path)
+                        if frame is None:
+                            continue
+                        rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                        
+                        parent_dir = os.path.basename(root)
+                        name = parent_dir if parent_dir not in [SecureNestConfig.FACES_DB, "known_faces"] else "User"
+
+                        # 1. Primary: YOLO Crop (Matches prediction logic exactly!)
+                        results = self.yolo_model.predict(source=frame, conf=0.2, verbose=False)
+                        face_found = False
+                        
+                        for result in results:
+                            boxes = result.boxes
+                            if boxes is not None and len(boxes) > 0:
+                                # Get the largest face
+                                best_box = max(boxes, key=lambda b: (b.xyxy[0][2]-b.xyxy[0][0])*(b.xyxy[0][3]-b.xyxy[0][1]))
+                                x1, y1, x2, y2 = map(int, best_box.xyxy[0])
+                                face_location = [(y1, x2, y2, x1)]
+                                encodings = face_recognition.face_encodings(rgb_frame, face_location)
+                                
+                                if encodings:
+                                    face_recognition._lbph_manager.train_identity(name, encodings[0])
+                                    self.known_face_encodings.append((name, encodings[0]))
+                                    self.known_face_names.append(name)
+                                    logging.info(f"   [MEMORY] Learned Identity: {name} (YOLO Crop)")
+                                    face_found = True
+                                    break
+                                    
+                        # 2. Fallback: Haar Cascade if YOLO misses the training image
+                        if not face_found:
+                            encodings = face_recognition.face_encodings(rgb_frame)
+                            if encodings:
+                                face_recognition._lbph_manager.train_identity(name, encodings[0])
+                                self.known_face_encodings.append((name, encodings[0]))
+                                self.known_face_names.append(name)
+                                logging.info(f"   [MEMORY] Learned Identity: {name} (Haar Fallback)")
                     except Exception as e:
                         logging.error(f"   [ERROR] Learning {file}: {e}")
         logging.info(f"✅ AI Engine fully trained with {len(self.known_face_names)} identities.")
@@ -78,10 +102,12 @@ class SecureNestAI:
     def verify(self, image_path):
         try:
             frame = cv2.imread(image_path)
+            if frame is None:
+                return False, None, 0
             rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
             
-            # 1. YOLO Detection
-            results = self.yolo_model.predict(source=frame, conf=0.6, verbose=False)
+            # 1. Primary: YOLO Detection (conf=0.4 for higher sensitivity)
+            results = self.yolo_model.predict(source=frame, conf=0.4, verbose=False)
             
             for result in results:
                 boxes = result.boxes
@@ -89,19 +115,27 @@ class SecureNestAI:
                     logging.info(f"🔍 [AI] Detected {len(boxes)} potential faces in frame.")
                     for box in boxes:
                         x1, y1, x2, y2 = map(int, box.xyxy[0])
-                        # 2. Face Recognition within the YOLO box
                         face_location = [(y1, x2, y2, x1)]
                         encodings = face_recognition.face_encodings(rgb_frame, face_location)
                         
                         if encodings:
-                            matches = face_recognition.compare_faces(self.known_face_encodings, encodings[0], tolerance=0.6)
+                            matches = face_recognition.compare_faces(self.known_face_encodings, encodings[0], tolerance=0.75)
                             if True in matches:
                                 first_match_index = matches.index(True)
                                 name = self.known_face_names[first_match_index]
                                 logging.info(f"✨ [AI] MATCH FOUND: {name}")
                                 return True, name, 0.95
-                            else:
-                                logging.info("👤 [AI] Face detected but identity is UNKNOWN.")
+
+            # 2. Fallback: Full Frame Recognition if YOLO misses bounding box
+            encodings = face_recognition.face_encodings(rgb_frame)
+            if encodings:
+                for enc in encodings:
+                    matches = face_recognition.compare_faces(self.known_face_encodings, enc, tolerance=0.75)
+                    if True in matches:
+                        first_match_index = matches.index(True)
+                        name = self.known_face_names[first_match_index]
+                        logging.info(f"✨ [AI FALLBACK] MATCH FOUND: {name}")
+                        return True, name, 0.90
             
             return False, None, 0
         except Exception as e:
@@ -175,6 +209,20 @@ def video_feed():
 def api_status():
     return jsonify({"project": "Secure Nest Master Backend", "status": "Online"})
 
+@app.route("/api/state", methods=["GET"])
+def api_state():
+    try:
+        status_data = db.reference("status").get() or {}
+        alerts_data = db.reference("alerts").order_by_key().limit_to_last(1).get() or {}
+        locks_data = db.reference("locks/front_door/status").get()
+        return jsonify({
+            "status": status_data,
+            "alerts": alerts_data,
+            "locks": locks_data
+        })
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
 @app.route("/api/face/recognize", methods=["POST"])
 def recognize():
     if 'image' not in request.files:
@@ -200,12 +248,15 @@ def recognize():
 
 @app.route("/api/lock/toggle", methods=["POST"])
 def toggle_lock():
-    data = request.json
+    data = request.json or {}
     lock_id = data.get("lock_id", "front_door")
     command = data.get("command", "lock")
     try:
         db.reference(f"locks/{lock_id}").update({"status": command, "updated_by": "Web App"})
-    except: pass
+        cloud_engine.log_access("Web Admin", "Front Door", "Manual Toggle", command.upper())
+        logging.info(f"🔑 [BACKEND] Lock {lock_id} toggled to {command}")
+    except Exception as e:
+        logging.error(f"Error toggling lock: {e}")
     return jsonify({"success": True})
 
 # --- USER MANAGEMENT APIS (For Super Admin) ---
@@ -324,31 +375,46 @@ def auto_recognize_thread():
             if success and uid:
                 current_time = time.time()
                 if face_tracker["name"] == uid:
-                    # Same person seen again
-                    if current_time - face_tracker["first_seen"] >= 2 and not face_tracker["alert_sent"]:
-                        # Seen for 2 seconds
-                        logging.info(f"🔔 [SECURITY] {uid} is waiting at the gate. Sending alert...")
+                    if current_time - face_tracker["first_seen"] >= 1 and not face_tracker["alert_sent"]:
+                        logging.info(f"🔔 [SECURITY] Recognized {uid}! Sending notification...")
                         try:
-                            cloud_engine.log_access(uid, "Front Door", "Face (Auto-detect)", "Waiting", temp_path)
+                            # 1. Notify that a known person is at the door
+                            db.reference("locks/front_door").update({"status": "notify_known"})
+                            # 2. Log access history
+                            cloud_engine.log_access(uid, "Front Door", "Face AI", "DETECTED", temp_path)
+                            # 3. Send Alert Notification
                             db.reference("alerts").push({
-                                "title": f"{uid} is waiting at the gate. Please open the door.",
+                                "title": f"{uid} is at the door",
                                 "type": "face_alert",
                                 "timestamp": datetime.now().isoformat()
                             })
-                            logging.info(f"✅ [CLOUD] Alert sent to Firebase for {uid}")
+                            logging.info(f"✅ [CLOUD] Notification sent: {uid} is at the door")
                         except Exception as e:
                             logging.error(f"⚠️ [CLOUD] Firebase Update Failed: {e}")
                         face_tracker["alert_sent"] = True
                 else:
-                    # New person detected
-                    logging.info(f"👀 [AI] Monitoring: {uid}")
+                    logging.info(f"👀 [AI] Detected: {uid}")
                     face_tracker["name"] = uid
                     face_tracker["first_seen"] = current_time
                     face_tracker["alert_sent"] = False
             else:
-                # Nobody recognized
                 face_tracker["name"] = None
                 face_tracker["alert_sent"] = False
+
+def door_monitor_thread():
+    """Monitors door open/close physical sensor state and logs events to access_logs."""
+    last_door_state = None
+    while True:
+        time.sleep(1.5)
+        try:
+            door_val = db.reference("status/door").get()
+            if door_val and door_val != last_door_state:
+                if last_door_state is not None: # Skip initial load
+                    logging.info(f"🚪 [SENSOR] Gate State Changed: {door_val}")
+                    cloud_engine.log_access("Door Sensor", "Front Door", "Magnetic Sensor", f"GATE_{str(door_val).upper()}")
+                last_door_state = door_val
+        except Exception as e:
+            pass
 
 def run_gatekeeper():
     cap = cv2.VideoCapture(0)
@@ -388,6 +454,11 @@ if __name__ == "__main__":
     cam_thread = threading.Thread(target=run_gatekeeper)
     cam_thread.daemon = True
     cam_thread.start()
+
+    # Start Physical Door Sensor Monitoring Thread
+    door_mon_thread = threading.Thread(target=door_monitor_thread)
+    door_mon_thread.daemon = True
+    door_mon_thread.start()
 
     # Start Flask API
     print(f"🚀 API Thread: ONLINE (Port {SecureNestConfig.PORT})")

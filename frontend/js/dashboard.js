@@ -147,7 +147,7 @@ function toggleLock(id,name){
   fetch(`${BACKEND}/api/lock/toggle`,{
     method:'POST',
     headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({lock_id:id,name,command:lockStates[id]?'unlock':'lock'})
+    body:JSON.stringify({lock_id:name.toLowerCase().replace(/ /g,'_'),name:name,command:lockStates[id]?'unlocked':'locked'})
   }).catch(()=>{});
   // Optimistic UI update after 800ms
   setTimeout(()=>{
@@ -155,12 +155,6 @@ function toggleLock(id,name){
     updateLockUI(id);
     btn.disabled=false;
     showToast(`${name} ${lockStates[id]?'locked':'unlocked'} successfully`,lockStates[id]?'info':'success');
-    // Write to Firebase
-    if(!isDemoMode && typeof db!=='undefined'){
-      db.ref('locks/'+name.toLowerCase().replace(/ /g,'_')).set({
-        locked:lockStates[id],updated_at:Date.now()
-      });
-    }
   },800);
 }
 
