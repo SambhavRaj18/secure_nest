@@ -1,61 +1,195 @@
-# Secure Nest: Ultimate Command Center
+<div align="center">
 
-**Project Overview & Architecture Summary**
+# Secure Nest
+### Edge AI–Powered Physical Security & Command Center
 
-Secure Nest is a smart, localized Edge-Computing physical security system. It combines Artificial Intelligence (AI) for facial recognition, Internet of Things (IoT) hardware for physical lock control, and a modern web dashboard for remote command and monitoring. 
+**Computer Vision • Embedded IoT • Real-Time Monitoring**
 
-Because it uses an **Edge Computing Architecture**, the heavy AI processing is done locally, ensuring zero latency, maximum privacy, and independence from expensive cloud servers.
+![Python](https://img.shields.io/badge/Python-3776AB?style=for-the-badge&logo=python&logoColor=white)
+![OpenCV](https://img.shields.io/badge/OpenCV-5C3EE8?style=for-the-badge&logo=opencv&logoColor=white)
+![YOLOv8](https://img.shields.io/badge/YOLOv8-111827?style=for-the-badge)
+![Flask](https://img.shields.io/badge/Flask-000000?style=for-the-badge&logo=flask)
+![Firebase](https://img.shields.io/badge/Firebase-FFCA28?style=for-the-badge&logo=firebase&logoColor=black)
+![ESP32](https://img.shields.io/badge/ESP32-E7352C?style=for-the-badge&logo=espressif&logoColor=white)
 
----
+[Overview](#overview) • [Architecture](#system-architecture) • [AI Pipeline](#computer-vision-pipeline) • [Setup](#getting-started) • [Roadmap](#roadmap)
 
-## 1. Technologies Used
-
-### Artificial Intelligence & Vision
-* **OpenCV (Python):** Handles the live webcam video feed and image processing.
-* **YOLOv8 (Ultralytics):** A highly advanced object detection model (`face.pt`) used to locate human faces instantly in a video frame.
-* **LBPH (Local Binary Patterns Histograms):** The algorithm used to identify *who* the face belongs to by comparing the detected face against mathematical patterns of known faces.
-
-### Internet of Things (IoT) Hardware
-* **ESP32 Microcontroller:** The "brain" of the physical door. It connects to Wi-Fi to listen for commands.
-* **Servo Motor:** Acts as the physical locking mechanism (actuator).
-* **SW420 Vibration Sensor:** Detects physical tampering or forced entry attempts on the door.
-* **Piezo Buzzer:** Provides audio feedback (e.g., alarm sirens for tampering, or distinct beeps for known visitors).
-* **C++ / Arduino IDE:** The language used to program the ESP32.
-
-### Backend & Cloud Infrastructure
-* **Python Flask:** Acts as the local web server and API gateway. It hosts the dashboard and bridges the AI with the database.
-* **Firebase Realtime Database:** The cloud-based message broker. It acts as the central hub where the Python backend and ESP32 hardware quickly exchange small command signals.
-
-### Frontend Dashboard
-* **HTML / CSS / Vanilla JavaScript:** Used to build a responsive, premium "Command Center" interface. It dynamically polls the Python API for live hardware data and streams the video directly from the local server.
+</div>
 
 ---
 
-## 2. Step-by-Step Workflow (How it Works)
+## Overview
 
-The system runs on three parallel tracks (Threads) working together simultaneously:
+Secure Nest is an edge-computing security prototype combining facial recognition, physical door control, tamper detection and a web-based command center. Camera frames are processed locally, while Firebase Realtime Database coordinates lightweight commands between a Python backend and an ESP32.
 
-### Scenario A: A Known Person Arrives at the Door (AI Flow)
-1. **Detection:** The Python script continuously captures video from the webcam. The YOLOv8 model scans the frame and detects a face.
-2. **Identification:** The face is cropped, converted to grayscale, and fed into the LBPH Recognizer. If the mathematical distance is below the threshold, it confirms the identity.
-3. **Backend Command:** The Python script sees the match and updates the Firebase Realtime Database status to `notify_known`. It logs this event locally and pushes an alert to the dashboard.
-4. **Hardware Execution:** The ESP32 sees the status change to `notify_known`. It triggers the physical buzzer to emit 3 distinct beeps, notifying the people inside, and immediately resets the database status back to `locked`.
+The project demonstrates the integration of computer vision, embedded systems and full-stack development into a human-supervised access management system.
 
-### Scenario B: Physical Intrusion (Tamper Flow)
-1. **Detection:** Someone tries to force the door open, triggering the SW420 vibration sensor attached to the ESP32.
-2. **Hardware Action:** The ESP32 immediately turns on the physical buzzer to act as a loud siren.
-3. **Cloud Alert:** The ESP32 pushes a tamper alert to the Firebase Database.
-4. **Dashboard Response:** The Python server detects the tamper alert in Firebase and instantly flashes a red warning on the Command Center dashboard, letting the administrator know there is a breach.
+## Problem & solution
 
-### Scenario C: Manual Control (Dashboard Flow)
-1. **User Action:** The administrator clicks the "Master Key" or "Unlock" button on the web dashboard.
-2. **API Request:** The frontend JavaScript sends a direct API request to the local Python Flask server.
-3. **Cloud Signal:** The Python server updates the Firebase Realtime Database status to `unlocked`.
-4. **Hardware Execution:** The ESP32 reads the `unlocked` status, moves the servo motor 90 degrees to physically unlock the door, and then waits 10 seconds before automatically turning the servo back to securely lock the door again.
+Conventional locks offer limited visibility into visitor activity and physical tampering. Cloud-centric vision systems can introduce bandwidth, privacy and connectivity concerns. Secure Nest separates local visual intelligence from cloud device messaging. Recognized visitors generate notifications rather than automatically unlocking the door; an administrator retains control of the actuator.
+
+## Core capabilities
+
+| Capability | Description |
+| --- | --- |
+| Face detection | YOLOv8 locates faces in live webcam frames. |
+| Face identification | LBPH compares grayscale face crops with enrolled identities. |
+| Visitor notification | Recognized visitors trigger a dashboard event and three audible beeps. |
+| Manual access control | The command center sends unlock requests through Flask and Firebase. |
+| Automatic relocking | The documented firmware relocks after ten seconds. |
+| Tamper detection | An SW420 vibration sensor triggers a local alarm and dashboard warning. |
+| Live monitoring | The dashboard displays local video and hardware status. |
+| Event logging | Recognized visitor events are recorded locally. |
+
+## System architecture
+
+```mermaid
+flowchart LR
+    CAM[Webcam] --> YOLO[YOLOv8 detection]
+    YOLO --> LBPH[LBPH recognition]
+    LBPH --> API[Python / Flask backend]
+    CAM --> API
+    API --> LOG[Local event log]
+    UI[Web command center] <-->|Video and API requests| API
+    API <-->|Commands and status| DB[(Firebase RTDB)]
+    DB <--> MCU[ESP32]
+    SENSOR[SW420 vibration sensor] --> MCU
+    MCU --> SERVO[Servo actuator]
+    MCU --> BUZZER[Piezo buzzer]
+```
+
+| Layer | Responsibility |
+| --- | --- |
+| Edge intelligence | Camera acquisition, detection and recognition |
+| Backend | Flask endpoints, streaming and device coordination |
+| Cloud messaging | Firebase command and status exchange |
+| Embedded control | Sensor input, actuator control and audible alerts |
+| Presentation | HTML, CSS and JavaScript command center |
+
+## Computer vision pipeline
+
+```mermaid
+flowchart TD
+    A[Capture frame] --> B[YOLOv8 face detection]
+    B --> C[Crop detected face]
+    C --> D[Convert to grayscale]
+    D --> E[LBPH identity prediction]
+    E --> F{Distance below threshold?}
+    F -->|Yes| G[Recognized visitor event]
+    F -->|No| H[No known identity confirmed]
+    G --> I[Log event and notify dashboard]
+    I --> J[Send notify_known command]
+    J --> K[Audible notification]
+```
+
+- **Detection:** The YOLOv8 face model (`face.pt`) locates faces.
+- **Recognition:** Local Binary Patterns Histograms represent local image texture and compare faces with enrolled examples. A lower distance indicates a closer match, not a calibrated identity probability.
+- **Decision:** A threshold separates accepted matches from unconfirmed identities. Recognition alone does not authorize entry.
+
+### Data science considerations
+
+Representative enrollment data should cover different lighting, expressions and viewing angles. Thresholds should be evaluated on separate validation images. Relevant metrics include precision, recall, false acceptance rate, false rejection rate and inference latency. No measured accuracy or latency benchmark is claimed.
+
+## Operational workflows
+
+| Scenario | System response |
+| --- | --- |
+| Recognized visitor | Recognition → local log and dashboard notification → Firebase `notify_known` → three beeps → return to `locked`. |
+| Administrator unlock | Dashboard → Flask → Firebase `unlocked` → ESP32 rotates servo 90 degrees → relocks after ten seconds. |
+| Physical tampering | SW420 vibration detection → local buzzer alarm → Firebase tamper alert → dashboard warning. |
+
+## Technology stack
+
+| Technology | Application |
+| --- | --- |
+| Python | Vision and backend orchestration |
+| Ultralytics YOLOv8 | Face detection |
+| OpenCV / LBPH | Image processing and identification |
+| Flask | Local web server and API |
+| Firebase Realtime Database | Device messaging |
+| HTML, CSS, JavaScript | Responsive command center |
+| ESP32 / Arduino C++ | Embedded firmware |
+
+## Hardware components
+
+| Component | Purpose |
+| --- | --- |
+| ESP32 | Wi-Fi-enabled controller |
+| Webcam | Video acquisition |
+| Servo motor | Prototype locking actuator |
+| SW420 vibration sensor | Tamper sensing |
+| Piezo buzzer | Visitor notifications and alarms |
+| Suitable power supply | Controller and actuator power |
+
+## Getting started
+
+### Prerequisites
+
+- Python environment with Flask, Ultralytics, OpenCV contrib and the Firebase client required by the backend.
+- Arduino IDE with ESP32 board support and firmware dependencies.
+- Firebase Realtime Database with appropriately restricted access.
+- Compatible face model weights, enrolled face data and the listed hardware.
+
+### Setup checklist
+
+1. Clone the repository.
+
+   ```bash
+   git clone https://github.com/SambhavRaj18/secure_nest.git
+   cd secure_nest
+   ```
+
+2. Create an isolated Python environment and install backend dependencies.
+3. Configure Firebase credentials locally; never commit secrets.
+4. Prepare face detection weights and enrollment data.
+5. Wire hardware according to firmware pin assignments and electrical ratings.
+6. Configure and upload ESP32 firmware.
+7. Launch the Flask application and open its configured dashboard.
+8. Test notifications, manual control, relocking and tamper alerts in a supervised environment.
+
+Exact dependency versions, entry-point commands and pin assignments should be checked against the source before deployment.
+
+## Security, privacy & limitations
+
+- Local processing reduces the need to transmit camera footage to cloud services.
+- Firebase messaging requires connectivity and correctly configured access rules.
+- Flask is an intermediary, not a guarantee of authentication or firewall protection.
+- Biometric enrollment data should be protected and collected with consent.
+- LBPH alone does not provide reliable liveness detection or spoof resistance.
+- Vibration sensors may produce false alarms; a servo-based prototype is not a certified security lock.
+
+Secure Nest is an engineering prototype, not a production-certified access control product.
+
+## Validation checklist
+
+| Test | Expected behavior |
+| --- | --- |
+| Enrolled face | Notification without automatic unlocking |
+| Unrecognized face | No accepted known identity |
+| Manual unlock | Actuator responds and relocks |
+| Vibration event | Local alarm and dashboard warning |
+| Network interruption | Safe failure behavior evaluated |
+| Repeated requests | No unintended actuator state changes |
+
+These are proposed acceptance tests, not reported test results.
+
+## Roadmap
+
+- Liveness detection and stronger biometric verification.
+- Role-based dashboard access and authenticated commands.
+- Structured audit logs and event analytics.
+- Recognition accuracy and latency benchmarks.
+- Offline-safe behavior and hardware reliability improvements.
+- Multi-device management and deployment documentation.
+
+## Author
+
+**Sambhav Raj** — AI, computer vision and IoT project portfolio.
 
 ---
 
-## 3. Why This Architecture? (The "Edge" Advantage)
-* **Privacy:** Video streams are never sent to a cloud server; AI processing happens entirely on the local machine.
-* **Security:** The system doesn't rely on unauthenticated Firebase web requests. The Python server acts as a secure firewall between the web interface and the physical hardware.
-* **Speed:** Because AI and lock commanding happen on the local network (Intranet), response times are near-instantaneous.
+<div align="center">
+
+**Secure Nest — Local intelligence. Connected monitoring. Human-controlled access.**
+
+</div>
